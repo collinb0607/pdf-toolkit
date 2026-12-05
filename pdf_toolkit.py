@@ -4254,6 +4254,8 @@ class ToolkitApp:
         for src in forms:
             try:
                 af = src.Root.AcroForm
+                if not af.is_indirect:  # stored inside the catalog: copying needs an object of its own
+                    af = src.Root.AcroForm = src.make_indirect(af)
                 if "/AcroForm" not in out.Root:
                     out.Root.AcroForm = out.copy_foreign(af)
                 elif "/Fields" in af:
@@ -4263,6 +4265,10 @@ class ToolkitApp:
                 log_error(f"Form fields: {type(e).__name__}: {e}")
         if filled and "/AcroForm" in out.Root:
             out.Root.AcroForm.NeedAppearances = True
+            if "/XFA" in out.Root.AcroForm:
+                # An XFA form (like USCIS forms) keeps a second copy of the answers, which Adobe
+                # Acrobat shows instead of the fields: drop it, so every reader shows what was filled.
+                del out.Root.AcroForm["/XFA"]
             try:
                 out.generate_appearance_streams()  # so filled values show everywhere, and can be flattened
             except Exception as e:
@@ -5471,12 +5477,20 @@ class PageEditor:
                 wdg.var = var
                 self.canvas.create_window(x0, y0, window=wdg, anchor="nw", width=max(w, 60), height=h)
             else:
+                # Checkboxes and radio buttons are drawn on the canvas itself (a small widget placed
+                # over the page doesn't show up on macOS), with a drawn tick, and clicked through a tag.
                 on = (current is True) if f["kind"] == "check" else (current == f["on"])
-                wdg = tk.Label(self.canvas, text="✔" if on else "", bg=field_bg, fg="#101828", cursor="hand2",
-                               font=(UI["family"], -max(8, int(min(w, h) * 0.75))), relief="flat", bd=0,
-                               highlightthickness=1, highlightbackground="#9cb8e6")
-                wdg.bind("<Button-1>", lambda e, fld=f: self.toggle(fld))
-                self.canvas.create_window(x0, y0, window=wdg, anchor="nw", width=w, height=h)
+                c, tag = self.canvas, f"fb{len(self.widgets)}_{id(f)}"
+                tags = ("formbox", tag)
+                c.create_rectangle(x0, y0, x0 + w, y0 + h, fill=field_bg, outline="#9cb8e6", width=1, tags=tags)
+                if on:
+                    lw = max(1.5, min(w, h) * 0.12)
+                    c.create_line(x0 + w * 0.22, y0 + h * 0.52, x0 + w * 0.42, y0 + h * 0.74, x0 + w * 0.80, y0 + h * 0.26,
+                                  fill="#101828", width=lw, capstyle="round", joinstyle="round", tags=tags)
+                c.tag_bind(tag, "<ButtonRelease-1>", lambda e, fld=f: self.toggle(fld))
+                c.tag_bind(tag, "<Enter>", lambda e: self.canvas.config(cursor="hand2"))
+                c.tag_bind(tag, "<Leave>", lambda e: self._cursor_back())
+                continue
             self.widgets.append(wdg)
         if fields and not self.tool and self.mode == "fill":
             self.hint.config(text="This page has form fields: click one to fill it in.")
@@ -5843,7 +5857,21 @@ class PageEditor:
                     return ("field", int(t[1:]))
         return None
 
+    def _cursor_back(self):
+        text_tools = ("highlight", "underline", "strike")
+        self.canvas.config(cursor="xterm" if (self.mode == "view" or self.tool in text_tools) else
+                           "crosshair" if self.tool else "")
+
+    def _on_formbox(self, e):
+        """A click on a checkbox or radio button (they toggle on release): nothing else happens."""
+        cx, cy = self.ev(e)
+        return any("formbox" in self.canvas.gettags(i)
+                   for i in self.canvas.find_overlapping(cx - 1, cy - 1, cx + 1, cy + 1))
+
     def on_press(self, e):
+        if self._on_formbox(e):
+            self.drag = None
+            return
         self.commit_edit()
         self.canvas.focus_set()
         cx, cy = self.ev(e)
