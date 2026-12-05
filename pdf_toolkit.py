@@ -5252,7 +5252,7 @@ class PageEditor:
         self.page_lbl.config(text=f"Page {self.k + 1} of {len(self.app.pages)}")
         self.zoom_lbl.config(text=f"{self.s * 72 / 96 * 100:.0f}%")  # 100% = actual size on a 96 DPI screen
         self.show_banner(p, doc)
-        if self.mode == "fill":
+        if self.mode != "form":  # a form's own fields can be filled in as you read or edit, too
             self.draw_fields(p)
         for f in self.app.new_fields.get(p["uid"], []):
             self.draw_new_field(f)
@@ -5478,7 +5478,7 @@ class PageEditor:
                 wdg.bind("<Button-1>", lambda e, fld=f: self.toggle(fld))
                 self.canvas.create_window(x0, y0, window=wdg, anchor="nw", width=w, height=h)
             self.widgets.append(wdg)
-        if fields and not self.tool:
+        if fields and not self.tool and self.mode == "fill":
             self.hint.config(text="This page has form fields: click one to fill it in.")
 
     def set_value(self, name, value):
@@ -5498,7 +5498,7 @@ class PageEditor:
 
     # ---- Prepare form ------------------------------------------------------- #
     def draw_new_field(self, f):
-        if self.mode == "fill" and f["kind"] != "signature":
+        if self.mode != "form" and f["kind"] != "signature":
             return  # drawn as a fillable widget instead
         x0, y0, x1, y1 = self.canvas_rect(f["rect"])
         tag = ("field", f"f{f['id']}")
