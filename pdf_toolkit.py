@@ -1720,6 +1720,43 @@ def add_form_fields(pdf, page, fields, rot):
     af.NeedAppearances = True
 
 
+def drop_unplaced_fields(pdf):
+    """Take out form fields whose boxes aren't on any page of this PDF.
+
+    The form's field list belongs to the whole document, so it comes along even when only
+    some pages are kept, with whatever was typed on the others. A field stays if one of its
+    boxes (widgets) is on a page; an object that no longer has anything pointing to it isn't
+    written when the PDF is saved."""
+    af = pdf.Root.get("/AcroForm")
+    if af is None or "/Fields" not in af:
+        return
+    placed = {a.objgen for page in pdf.pages for a in page.obj.get("/Annots", []) if isinstance(a, pikepdf.Dictionary)}
+    dropped = set()
+
+    def keep(field, depth=0):
+        if not isinstance(field, pikepdf.Dictionary):
+            return False  # a damaged entry
+        if "/Kids" in field and depth < 32:
+            kids = [k for k in field.Kids if keep(k, depth + 1)]
+            if len(kids) < len(field.Kids):
+                field.Kids = pikepdf.Array(kids)
+            stays = bool(kids)
+        else:
+            stays = (field.get("/Subtype") != pikepdf.Name.Widget or field.objgen == (0, 0)
+                     or field.objgen in placed)
+        if not stays:
+            dropped.add(field.objgen)
+        return stays
+    fields = [f for f in af.Fields if keep(f)]
+    if not dropped:
+        return  # every field is still in use: leave the form exactly as it is
+    af.Fields = pikepdf.Array(fields)
+    if "/CO" in af:  # the order calculated fields are worked out in also points to them
+        af.CO = pikepdf.Array([f for f in af.CO if isinstance(f, pikepdf.Dictionary) and f.objgen not in dropped])
+    if "/XFA" in af:  # an XFA form's second copy of every answer, deleted pages included
+        del af["/XFA"]
+
+
 def _walk_fields(fields):
     for f in fields:
         yield f
@@ -4265,6 +4302,7 @@ class ToolkitApp:
                         out.Root.AcroForm.Fields.append(out.copy_foreign(field))
             except Exception as e:
                 log_error(f"Form fields: {type(e).__name__}: {e}")
+        drop_unplaced_fields(out)
         if filled and "/AcroForm" in out.Root:
             out.Root.AcroForm.NeedAppearances = True
             if "/XFA" in out.Root.AcroForm:
