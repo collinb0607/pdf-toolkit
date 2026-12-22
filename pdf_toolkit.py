@@ -3572,8 +3572,16 @@ class ToolkitApp:
 
     def _on_wheel(self, event):
         if sys.platform == "darwin":
-            step = -event.delta
-        elif event.num == 4:
+            # A Mac's wheel delta counts lines, and a trackpad swipe sends many: scroll about a line
+            # (10 pixels) each. (Not by setting yscrollincrement: dragging at the edge scrolls in units.)
+            c = self.canvas
+            sr = str(c.cget("scrollregion")).split()
+            height = float(sr[3]) - float(sr[1]) if len(sr) == 4 else 0
+            if height > 0 and event.delta:
+                c.yview_moveto(c.yview()[0] - event.delta * 10 / height)
+                self._fill_visible()
+            return
+        if event.num == 4:
             step = -2
         elif event.num == 5:
             step = 2
@@ -5052,6 +5060,7 @@ class PageEditor:
         self.esel = None  # index of the selected image in Edit PDF
         self.para_edit = None  # the text being edited in Edit PDF
         self.new_image = None  # picture waiting to be placed
+        self.wheel_t = 0.0  # when the last wheel event came (a Mac swipe sends many)
         self.before = app._fill_state()
         w = self.win = tk.Toplevel(app.root)
         w.title("PDF Toolkit — editor")
@@ -5118,6 +5127,8 @@ class PageEditor:
         body = tk.Frame(w, bg=UI["canvas"])
         body.pack(fill="both", expand=True)
         self.canvas = tk.Canvas(body, bg=UI["canvas"], highlightthickness=0)
+        if sys.platform == "darwin":  # a Mac's wheel delta counts lines: scroll about a line each
+            self.canvas.configure(yscrollincrement=10)
         ys = ttk.Scrollbar(body, orient="vertical", command=self.canvas.yview)
         xs = ttk.Scrollbar(body, orient="horizontal", command=self.canvas.xview)
         self.canvas.configure(yscrollcommand=ys.set, xscrollcommand=xs.set)
@@ -6110,8 +6121,16 @@ class PageEditor:
             self.show()
 
     def on_wheel(self, e):
+        # A Mac trackpad sends a stream of small events, and keeps sending them while the swipe coasts.
+        # Only one that starts a new scroll may turn the page; otherwise a page that fits the window
+        # (as at "Fit") would turn on every event.
+        now = time.monotonic()
+        fresh = sys.platform != "darwin" or now - self.wheel_t > 0.25
+        self.wheel_t = now
         if sys.platform == "darwin":
             step = -e.delta
+            if not step:
+                return
         elif e.num == 4:
             step = -1
         elif e.num == 5:
@@ -6120,11 +6139,13 @@ class PageEditor:
             step = -1 if e.delta > 0 else 1
         top, bottom = self.canvas.yview()
         if step > 0 and bottom >= 0.999 and self.k < len(self.app.pages) - 1:
-            self.go(1)  # scrolling past the end of a page goes to the next
+            if fresh:
+                self.go(1)  # scrolling past the end of a page goes to the next
         elif step < 0 and top <= 0.001 and self.k > 0:
-            self.go(-1)
+            if fresh:
+                self.go(-1)
         else:
-            self.canvas.yview_scroll(int(step) * 2, "units")
+            self.canvas.yview_scroll(int(step) * (1 if sys.platform == "darwin" else 2), "units")
 
     # ---- Edit PDF: the page's own text and pictures ------------------------------ #
     def page_layout(self, p=None):
