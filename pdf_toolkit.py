@@ -937,7 +937,9 @@ def image_to_pdf(path, page_size):
             frame = ImageOps.exif_transpose(im) if f == 0 else im.copy()
             dpi = im.info.get("dpi", (0, 0))[0] or 0
             raw = None
-            if (im.format == "JPEG" and frame.mode in ("RGB", "L") and frame.size == im.size
+            # (MPO is a JPEG with extra pictures after it, which many phones make: PDF readers
+            # stop at the end of the first one, the photo.)
+            if (im.format in ("JPEG", "MPO") and frame.mode in ("RGB", "L") and frame.size == im.size
                     and im.getexif().get(0x0112, 1) == 1):
                 with open(path, "rb") as fh:
                     raw = fh.read()  # the original JPEG data, untouched
