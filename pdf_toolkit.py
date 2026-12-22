@@ -4428,19 +4428,38 @@ class ToolkitApp:
         self._set_busy(True)
         paths = self._export_paths(pages, folder, fmt)
 
+        def render(p, opened):
+            """The page as an image, with anything filled in or placed on it."""
+            if not self._has_fill(p):
+                with PDFIUM_LOCK:
+                    page = self._pdfium(self.docs[p["doc"]])[p["index"]]
+                    im = page.render(scale=dpi / 72, may_draw_forms=True, rotation=p["rot"] % 360,
+                                     crop=self._render_crop(p)).to_pil()
+                    page.close()
+                return im
+            # Those only exist in the app until it saves: build the page as saving would,
+            # flattened, and draw that. (Its turn and crop are part of it then.)
+            out = self._build_pdf([p], dict(compress=None, numbers=None, place=None, watermark=None, flatten=True),
+                                  self._check_cancel, opened)
+            buf = io.BytesIO()
+            out.save(buf)
+            out.close()
+            with PDFIUM_LOCK:
+                doc = pdfium.PdfDocument(buf.getvalue())
+                page = doc[0]
+                im = page.render(scale=dpi / 72).to_pil()
+                page.close()
+                doc.close()
+            return im
+
         def work():
-            written = []
+            written, opened = [], {}
             try:
                 for k, p in enumerate(pages):
                     self._check_cancel()
                     self.ui(lambda k=k: (self.progress.config(value=k / len(pages) * 1000),
                                          self._status(f"Exporting page {k + 1} of {len(pages)}…")))
-                    doc = self.docs[p["doc"]]
-                    with PDFIUM_LOCK:
-                        page = self._pdfium(doc)[p["index"]]
-                        im = page.render(scale=dpi / 72, may_draw_forms=True, rotation=p["rot"] % 360,
-                                         crop=self._render_crop(p)).to_pil()
-                        page.close()
+                    im = render(p, opened)
                     path = paths[k]
                     part = path + ".part"
                     try:
@@ -4460,6 +4479,9 @@ class ToolkitApp:
             except Exception as e:
                 log_error(f"Export: {type(e).__name__}: {e}")
                 self.ui(lambda e=e: self._save_failed(f"Couldn't export: {explain_error(e)}", error=True))
+            finally:
+                for src in opened.values():
+                    src.close()
         threading.Thread(target=work, daemon=True).start()
 
     def view_selected(self):
