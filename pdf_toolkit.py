@@ -4418,10 +4418,15 @@ class ToolkitApp:
             return
         ExportDialog(self, pages)
 
+    def _export_paths(self, pages, folder, fmt):
+        """The image file each page is exported to."""
+        stem = os.path.splitext(self.docs[pages[0]["doc"]].name)[0]
+        width = len(str(len(pages)))
+        return [os.path.join(folder, f"{stem} page {k:0{width}d}.{fmt}") for k in range(1, len(pages) + 1)]
+
     def _run_export(self, pages, folder, fmt, dpi):
         self._set_busy(True)
-        first = self.docs[pages[0]["doc"]]
-        stem = os.path.splitext(first.name)[0]
+        paths = self._export_paths(pages, folder, fmt)
 
         def work():
             written = []
@@ -4436,8 +4441,7 @@ class ToolkitApp:
                         im = page.render(scale=dpi / 72, may_draw_forms=True, rotation=p["rot"] % 360,
                                          crop=self._render_crop(p)).to_pil()
                         page.close()
-                    name = f"{stem} page {k + 1:0{len(str(len(pages)))}d}.{fmt}"
-                    path = os.path.join(folder, name)
+                    path = paths[k]
                     part = path + ".part"
                     try:
                         if fmt == "jpg":
@@ -4639,9 +4643,16 @@ class ExportDialog:
                                          initialdir=self.app.v["last_dir"].get())
         if not folder:
             return
+        fmt = "jpg" if self.fmt.get().startswith("JPG") else "png"
+        paths = self.app._export_paths(self.pages, folder, fmt)
+        existing = [p for p in paths if os.path.exists(p)]
+        if existing and not messagebox.askyesno(
+                "Files already exist", f"{len(existing)} of the {len(paths)} images already exist in that "
+                f"folder (e.g. {os.path.basename(existing[0])}).\n\nReplace them?", parent=self.win):
+            return
         self.win.destroy()
         self.app.v["last_dir"].set(folder)
-        self.app._run_export(self.pages, folder, "jpg" if self.fmt.get().startswith("JPG") else "png", dpi)
+        self.app._run_export(self.pages, folder, fmt, dpi)
 
 
 class SignatureDialog:
