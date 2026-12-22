@@ -943,13 +943,13 @@ def image_to_pdf(path, page_size):
                     and im.getexif().get(0x0112, 1) == 1):
                 with open(path, "rb") as fh:
                     raw = fh.read()  # the original JPEG data, untouched
-            pdf.pages.append(_image_page(pdf, frame, raw, dpi, page_size))
+            pdf.pages.append(_image_page(pdf, frame, raw, dpi, page_size, im.info.get("icc_profile")))
     buf = io.BytesIO()
     pdf.save(buf)
     return buf.getvalue()
 
 
-def _image_page(pdf, im, jpeg, dpi, page_size):
+def _image_page(pdf, im, jpeg, dpi, page_size, icc=None):
     alpha = None
     if jpeg is not None:
         data, filt, mode = jpeg, pikepdf.Name.DCTDecode, im.mode
@@ -968,6 +968,9 @@ def _image_page(pdf, im, jpeg, dpi, page_size):
         im = im.convert(mode)
         data, filt = zlib.compress(im.tobytes(), 6), pikepdf.Name.FlateDecode
     cs = pikepdf.Name.DeviceGray if mode == "L" else pikepdf.Name.DeviceRGB
+    if icc and icc[16:20] == (b"GRAY" if mode == "L" else b"RGB "):  # the profile is for these pixels
+        cs = pikepdf.Array([pikepdf.Name.ICCBased,
+                            pdf.make_stream(icc, N=1 if mode == "L" else 3, Alternate=cs)])
     xobj = pdf.make_stream(data, Type=pikepdf.Name.XObject, Subtype=pikepdf.Name.Image, Width=im.width,
                            Height=im.height, ColorSpace=cs, BitsPerComponent=8, Filter=filt)
     if alpha is not None:
